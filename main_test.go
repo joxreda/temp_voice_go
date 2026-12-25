@@ -35,6 +35,12 @@ type sentMsg struct {
 	content   string
 }
 
+type permCall struct {
+	channelID discord.ChannelID
+	targetID  discord.Snowflake
+	data      api.SetPermissionData
+}
+
 type fakeDiscord struct {
 	t              *testing.T
 	channels       map[discord.ChannelID]discord.Channel
@@ -47,6 +53,7 @@ type fakeDiscord struct {
 	failGuilds     bool
 	voiceCacheCold bool
 	messages       []sentMsg
+	perms          []permCall
 }
 
 func newFakeDiscord(t *testing.T) *fakeDiscord {
@@ -114,6 +121,15 @@ func (f *fakeDiscord) CreateChannel(guildID discord.GuildID, data api.CreateChan
 	}
 	f.channels[id] = c
 	return &c, nil
+}
+
+func (f *fakeDiscord) SetPermission(channelID discord.ChannelID, snowflake discord.Snowflake, data api.SetPermissionData) error {
+	f.perms = append(f.perms, permCall{
+		channelID: channelID,
+		targetID:  snowflake,
+		data:      data,
+	})
+	return nil
 }
 
 func (f *fakeDiscord) DeleteChannel(id discord.ChannelID, _ api.AuditLogReason) error {
@@ -209,4 +225,76 @@ func joinLobby(t *testing.T, f *fakeDiscord, h *handler, user discord.UserID) di
 
 	f.move(h, user, lobbyID)
 	room, ok := f.moves[user]
-	if !
+	if !ok || !room.IsValid() {
+		t.Fatalf("user %d was not moved into a room", user)
+	}
+	f.move(h, user, room)
+	return room
+}
+
+func TestTeamRoomNameOverwritesAndAnnouncement(t *testing.T) {
+	f := newFakeDiscord(t)
+	f.members[userA] = discord.Member{
+		User:    discord.User{ID: userA, Username: "captain"},
+		RoleIDs: []discord.RoleID{teamRoleID},
+	}
+	h := newTestHandler(f)
+
+	roomID := joinLobby(t, f, h, userA)
+	room := f.channels[roomID]
+
+	if room.Name != "Team - Ikari" {
+		t.Fatalf("expected room name 'Team - Ikari', got %q", room.Name)
+	}
+
+	hasOwner, hasModRole, hasAssignedMod := false, false, false
+	for _, p := range f.perms {
+		if p.channelID != roomID {
+			continue
+		}
+		if p.data.Type == discord.OverwriteMember && p.targetID == discord.Snowflake(userA) {
+			hasOwner = true
+		}
+		if p.data.Type == discord.OverwriteRole && p.targetID == discord.Snowflake(modRoleID) {
+			hasModRole = true
+		}
+		if p.data.Type == discord.OverwriteMember && p.targetID == discord.Snowflake(modUserID) {
+			hasAssignedMod = true
+		}
+	}
+
+	if !hasOwner || !hasModRole || !hasAssignedMod {
+		t.Fatalf("missing overwrites: owner=%v modRole=%v assignedMod=%v", hasOwner, hasModRole, hasAssignedMod)
+	}
+
+	if len(f.messages) != 1 || f.messages[0].channelID != announceID {
+		t.Fatalf("expected 1 announcement in %d, got %+v", announceID, f.messages)
+	}
+}
+
+func TestRoomDeletedWhenLastUserLeaves(t *testing.T) {
+	f := newFakeDiscord(t)
+	h := newTestHandler(f)
+
+	room := joinLobby(t, f, h, userA)
+	f.move(h, userA, otherID)
+
+	if f.exists(room) {
+		t.Fatalf("room %d survived after last user left", room)
+	}
+}
+
+func TestSweepCollectsOrphanedRoom(t *testing.T) {
+	f := newFakeDiscord(t)
+	h := newTestHandler(f)
+
+	room := joinLobby(t, f, h, userA)
+	delete(f.voice, userA)
+
+	h.now = func() time.Time { return now.Add(roomGrace) }
+	h.sweep()
+
+	if f.exists(room) {
+		t.Fatalf("sweep did not delete room %d", room)
+	}
+}
