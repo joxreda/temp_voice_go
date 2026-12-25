@@ -87,7 +87,6 @@ type discordClient interface {
 	Guilds() ([]discord.Guild, error)
 	Member(guildID discord.GuildID, userID discord.UserID) (*discord.Member, error)
 	CreateChannel(guildID discord.GuildID, data api.CreateChannelData) (*discord.Channel, error)
-	SetPermission(channelID discord.ChannelID, snowflake discord.Snowflake, data api.SetPermissionData) error
 	DeleteChannel(id discord.ChannelID, reason api.AuditLogReason) error
 	ModifyMember(guildID discord.GuildID, userID discord.UserID, data api.ModifyMemberData) error
 	VoiceStates(guildID discord.GuildID) ([]discord.VoiceState, error)
@@ -96,10 +95,6 @@ type discordClient interface {
 
 type stateClient struct {
 	*state.State
-}
-
-func (sc stateClient) SetPermission(channelID discord.ChannelID, snowflake discord.Snowflake, data api.SetPermissionData) error {
-	return sc.State.SetPermission(channelID, snowflake, data)
 }
 
 func (sc stateClient) SendMessage(channelID discord.ChannelID, content string, embeds ...discord.Embed) (*discord.Message, error) {
@@ -117,23 +112,4 @@ func (sc stateClient) SendMessage(channelID discord.ChannelID, content string, e
 
 type handler struct {
 	s               discordClient
-	cfg             Config
-	mu              sync.Mutex
-	userVoiceStates map[discord.UserID]discord.VoiceState
-	seeded          map[discord.GuildID]struct{}
-	creatingUsers   map[discord.UserID]struct{}
-	ownerRooms      map[discord.UserID]discord.ChannelID
-	dryRun          bool
-	now             func() time.Time
-}
-
-func newHandler(s discordClient, cfg Config) *handler {
-	if sc, ok := s.(*state.State); ok {
-		s = stateClient{sc}
-	}
-	return &handler{
-		s:               s,
-		cfg:             cfg,
-		userVoiceStates: make(map[discord.UserID]discord.VoiceState),
-		seeded:          make(map[discord.GuildID]struct{}),
-		creatingUsers:   make(map[discord.UserID]struct{}),
+	cfg
