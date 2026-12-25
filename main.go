@@ -20,14 +20,8 @@ import (
 )
 
 const (
-	// sweepInterval is how often the bot reconciles Discord against what it
-	// should be.
 	sweepInterval = 5 * time.Minute
-
-	// roomGrace is how long a freshly created room is left alone. A room is
-	// empty for the moment between being created and its member being dragged
-	// in, and the sweep must not mistake that for an abandoned room.
-	roomGrace = 2 * time.Minute
+	roomGrace     = 2 * time.Minute
 )
 
 func resolveToken() string {
@@ -108,7 +102,10 @@ func (sc stateClient) SendMessage(channelID discord.ChannelID, content string, e
 		Content: content,
 		Embeds:  embeds,
 		AllowedMentions: &api.AllowedMentions{
-			Parse: []api.AllowedMentionType{api.AllowedMentionUsers, api.AllowedMentionRoles},
+			Parse: []api.AllowedMentionType{
+				api.AllowedMentionType("users"),
+				api.AllowedMentionType("roles"),
+			},
 		},
 	})
 }
@@ -168,7 +165,7 @@ func (h *handler) onVoiceStateUpdate(evt *gateway.VoiceStateUpdateEvent) {
 	h.mu.Lock()
 	before := h.userVoiceStates[evt.UserID]
 	h.userVoiceStates[evt.UserID] = evt.VoiceState
-	seeded := h.seeded[evt.GuildID]
+	_, seeded := h.seeded[evt.GuildID]
 
 	if before.ChannelID == evt.ChannelID {
 		h.mu.Unlock()
@@ -264,10 +261,10 @@ func (h *handler) onJoin(guildID discord.GuildID, evt *gateway.VoiceStateUpdateE
 	overwrites := h.buildOverwrites(evt.UserID, mods)
 
 	room, err := h.s.CreateChannel(guildID, api.CreateChannelData{
-		Name:                 roomName,
-		Type:                 discord.GuildVoice,
-		CategoryID:           lobby.ParentID,
-		PermissionOverwrites: overwrites,
+		Name:        roomName,
+		Type:        discord.GuildVoice,
+		CategoryID:  lobby.ParentID,
+		Permissions: overwrites,
 	})
 	if err != nil {
 		log.Println("Failed to create the temporary room:", err)
@@ -299,7 +296,7 @@ func (h *handler) buildOverwrites(ownerID discord.UserID, mods []discord.UserID)
 		{
 			ID:    discord.Snowflake(ownerID),
 			Type:  discord.OverwriteMember,
-			Allow: discord.ViewChannel | discord.Connect,
+			Allow: discord.PermissionViewChannel | discord.PermissionConnect,
 		},
 	}
 
@@ -307,7 +304,7 @@ func (h *handler) buildOverwrites(ownerID discord.UserID, mods []discord.UserID)
 		overwrites = append(overwrites, discord.Overwrite{
 			ID:    discord.Snowflake(h.cfg.ModeratorRoleID),
 			Type:  discord.OverwriteRole,
-			Allow: discord.ViewChannel | discord.Connect | discord.MoveMembers,
+			Allow: discord.PermissionViewChannel | discord.PermissionConnect | discord.PermissionMoveMembers,
 		})
 	}
 
@@ -315,7 +312,7 @@ func (h *handler) buildOverwrites(ownerID discord.UserID, mods []discord.UserID)
 		overwrites = append(overwrites, discord.Overwrite{
 			ID:    discord.Snowflake(modID),
 			Type:  discord.OverwriteMember,
-			Allow: discord.ViewChannel | discord.Connect | discord.MoveMembers,
+			Allow: discord.PermissionViewChannel | discord.PermissionConnect | discord.PermissionMoveMembers,
 		})
 	}
 
